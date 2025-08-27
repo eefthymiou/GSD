@@ -1,0 +1,39 @@
+# ========================
+# General System Files
+# ========================
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.bak
+*.ckpt
+*.zip
+
+# ========================
+# Python/Jupyter
+# ========================
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+*.ipynb_checkpoints*
+.pytest_cache/
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Exclude tensorboard logs
+tensorboard_logs/
+wandb_logs/
+
+# ========================
+# Exclude .ckpt, .pth, and .ply in config/ (and subdirs)
+# ========================
+config/**/*.ckpt
+config/**/*.ply
+config/**/*.pth
+
+# data
+data/
+test_data/
