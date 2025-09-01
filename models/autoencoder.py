@@ -148,7 +148,7 @@ class BetaVAE(nn.Module):
         eps = torch.randn_like(std)
       
         z = eps * std + mu
-        z = torch.tanh(z)  # ← squash latent to [-1, 1]
+        # z = torch.tanh(z)  # ← squash latent to [-1, 1]
         return z
 
     def forward(self, data: Tensor, **kwargs) -> Tensor: # data shape [B, 768, 64, 64]

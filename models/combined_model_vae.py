@@ -8,11 +8,10 @@ import time
 from models import * 
 
 # for generation
-import sys
-import os    
-sys.path.append("../")
-from utils import pointcloud
-from convert import store, denorm_gs
+# import sys
+# import os    
+# sys.path.append("../utils")
+from utils.convert import store, denorm_gs
 
 
 def quaternion_angle_error(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
@@ -42,22 +41,16 @@ def quaternion_angle_error(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
     theta = 2.0 * torch.acos(dot_product)
     return theta
 
-def dot_error(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
-    dot = torch.sum(q1 * q2, dim=-1)  # (B, N)
-    loss = (1.0 - torch.abs(dot)) 
-    return loss
 
 def calc_rotation_loss(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
-    # loss = dot_error(q1,q2)
     loss = quaternion_angle_error(q1,q2)
     return loss.mean()
 
 class CombinedModel(pl.LightningModule):
-    def __init__(self, specs, point2gs=False):
+    def __init__(self, specs, steps_per_epoch=0):
         super().__init__()
         self.specs = specs
-        self.lr = 1e-3
-        self.point2gs = point2gs
+        self.steps_per_epoch = steps_per_epoch
         
         self.task = specs['training_task']
 
@@ -72,7 +65,7 @@ class CombinedModel(pl.LightningModule):
         self.test_num_batches = 0
         
         if self.task in ('combined', 'modulation'):
-            self.gs_model = GsModel(specs=specs, point2gs=point2gs)
+            self.gs_model = GsModel(specs=specs)
 
             gs_model_pth = os.path.join(self.specs.get("gs_model_pth_path"), "gs_model.pth")
             self.gs_model.load_state_dict(torch.load(gs_model_pth, map_location='cpu'))
@@ -96,7 +89,7 @@ class CombinedModel(pl.LightningModule):
             
             feature_dim = specs["GSModelSpecs"]["latent_dim"]
             modulation_dim = feature_dim*3
-            latent_std = specs.get("latent_std", 0.25)
+            latent_std = specs.get("latent_std", 1.0)
             hidden_dims = [modulation_dim, modulation_dim, modulation_dim, modulation_dim, modulation_dim]
             dropout = specs.get("dropout", 0.0)
             self.vae_model = BetaVAE(in_channels=feature_dim*3, latent_dim=modulation_dim, hidden_dims=hidden_dims, kl_std=latent_std, dropout=dropout)
@@ -105,9 +98,7 @@ class CombinedModel(pl.LightningModule):
             self.diffusion_model = DiffusionModel(model=DiffusionNet(**specs["diffusion_model_specs"]), **specs["diffusion_specs"]) 
 
     def training_step(self, x, idx):
-        if self.task == 'combined':
-            return self.train_combined(x)
-        elif self.task == 'modulation':
+        if self.task == 'modulation':
             return self.shared_step(x, idx, stage="train")
         elif self.task == 'diffusion':
             return self.train_diffusion(x)
@@ -121,22 +112,13 @@ class CombinedModel(pl.LightningModule):
             return self.my_test_modulation(x, idx)
 
     def get_kld_weight(self, current_epoch):
-        max_kld = self.specs.get('max_kld_weight', 2e-4)
-        midpoint = self.specs.get('kld_warmup_epochs', 150)  # acts as sigmoid center
+        max_kld = self.specs.get('max_kld_weight', 1e-1)
+        midpoint = self.specs.get('kld_warmup_epochs', 50)  # acts as sigmoid center
         steepness = self.specs.get('kld_steepness', 0.05)  # you can tune this
     
         # Logistic annealing
         kld_weight = float(max_kld / (1 + np.exp(-steepness * (current_epoch - midpoint))))
         return kld_weight
-
-    # def get_kld_weight(self, current_epoch):
-    #     max_kld = self.specs.get('max_kld_weight')
-    #     warmup_epochs = self.specs.get('kld_warmup_epochs')
-
-    #     if current_epoch >= warmup_epochs:
-    #         return max_kld
-    #     else:
-    #         return max_kld * (current_epoch / warmup_epochs)
 
     def configure_optimizers(self):
         if self.task == 'modulation':
@@ -145,8 +127,7 @@ class CombinedModel(pl.LightningModule):
             optimizer = torch.optim.AdamW(self.parameters(), lr=self.specs['lr'], weight_decay=weight_decay)
             vae_lr = self.specs.get("lr", 3e-5)
             
-            # Create a dummy scheduler (we will update `total_steps` later)
-            total_steps = self.trainer.max_epochs * 668
+            total_steps = self.trainer.max_epochs * self.steps_per_epoch
             
             scheduler = torch.optim.lr_scheduler.OneCycleLR(
                 optimizer,
@@ -158,7 +139,6 @@ class CombinedModel(pl.LightningModule):
                 final_div_factor=10.0
             )
             
-
             return [optimizer], [{
                 'scheduler': scheduler,
                 'interval': 'step',
@@ -181,8 +161,7 @@ class CombinedModel(pl.LightningModule):
 
     def on_train_epoch_end(self):
         if self.task == 'modulation':
-            # Save every 50 epochs
-            if (self.current_epoch + 1) % 50 == 0:
+            if (self.current_epoch + 1) % 100 == 0:
                 save_path = os.path.join(self.specs['save_path'], f'vae_model_epoch_{self.current_epoch}.pth')
                 torch.save(self.vae_model.state_dict(), save_path)
                    
@@ -261,7 +240,7 @@ class CombinedModel(pl.LightningModule):
         # loss = rotation_loss
         loss = total_vae_loss + self.specs['λ_color'] * color_loss + self.specs['λ_scale'] * scale_loss + self.specs['λ_rotation'] * rotation_loss
     
-        if batch_idx % 667 == 0 and stage=="train":
+        if batch_idx % self.steps_per_epoch == 0 and stage=="train":
             print("\n")
             
             print("GT color stats: min {:.3f}, max {:.3f}, mean {:.3f}".format(
@@ -284,9 +263,9 @@ class CombinedModel(pl.LightningModule):
             print("LATENT stats: min {:.3f}, max {:.3f}, mean {:.3f}, std {:.3f}".format(
             latent.min().item(), latent.max().item(), latent.mean().item(), latent.std()))
                 
-            print("FEATURES stats: min {:.3f}, max {:.3f}, mean {:.3f}".format(
-            original_features.min().item(), original_features.max().item(), original_features.mean().item()))
-            print(f"[batch_idx {batch_idx}] Recon features min: {reconstructed_plane_feature.min():.3f}, max: {reconstructed_plane_feature.max():.3f}, mean: {reconstructed_plane_feature.mean():.3f}")
+            print("FEATURES stats: min {:.3f}, max {:.3f}, mean {:.3f}, std {:.3f}".format(
+            original_features.min().item(), original_features.max().item(), original_features.mean().item(), original_features.std().item()))
+            print(f"[batch_idx {batch_idx}] Recon features min: {reconstructed_plane_feature.min():.3f}, max: {reconstructed_plane_feature.max():.3f}, mean: {reconstructed_plane_feature.mean():.3f}, std: {reconstructed_plane_feature.std():.3f}")
     
             print(f"TOTAL VAE LOSS: {total_vae_loss}")
             print(f"RECON VAE LOSS: {recon_loss}")
@@ -305,10 +284,10 @@ class CombinedModel(pl.LightningModule):
             self.log("recon_loss", recon_loss)
             self.log("kl_weighted", kl_weighted)
             self.log('kld_weight', kld_weight)
-            self.log("mu_mean", mu.mean())
-            self.log("mu_std", mu.std())
-            self.log("logvar_mean", logvar.mean())
-            self.log("latent_norm", latent.norm(dim=1).mean())
+            # self.log("mu_mean", mu.mean())
+            # self.log("logvar_mean", logvar.mean())
+            self.log("latent_norm_mean", latent.norm(dim=1).mean()) # 27.7
+            self.log("latent_norm_std", latent.norm(dim=1).std()) # 0.7
 
         elif stage == "val":
             self.log("val-loss", loss)
@@ -318,10 +297,11 @@ class CombinedModel(pl.LightningModule):
             self.log("val-vae", total_vae_loss)
             self.log("val-recon_loss", recon_loss)
             self.log("val-kl_weighted", kl_weighted)
-            self.log("val-mu_mean", mu.mean())
-            self.log("val-mu_std", mu.std())
-            self.log("val-logvar_mean", logvar.mean())
-            self.log("val-latent_norm", latent.norm(dim=1).mean())
+            # self.log("val-mu_mean", mu.mean())
+            # self.log("val-mu_std", mu.std())
+            # self.log("val-logvar_mean", logvar.mean())
+            self.log("val-latent_norm_mean", latent.norm(dim=1).mean())
+            self.log("val-latent_norm_std", latent.norm(dim=1).std())
         
         return loss     
    
@@ -381,7 +361,7 @@ class CombinedModel(pl.LightningModule):
   
         # === GENERATE ===
         save_path = self.specs.get("save_path")
-        if self.specs['generate'] and batch_idx == 0:
+        if self.specs['generate'] and (batch_idx == 0 or batch_idx == 1 or batch_idx == 2):
             idx = batch_idx*4
             for i in range(4):
                 # Compute per-centroid quaternion error (angle error in degrees)

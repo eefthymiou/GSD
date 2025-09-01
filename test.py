@@ -16,8 +16,8 @@ import numpy as np
 import trimesh
 import warnings
 
-from models.combined_model import CombinedModel
-# from models.combined_model_vae import CombinedModel
+# from models.combined_model import CombinedModel
+from models.combined_model_vae import CombinedModel
 # from models.combined_model_ft import CombinedModel
 
 from dataloader.gaussian_loader import MyGaussianLoader

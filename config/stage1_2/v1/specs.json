@@ -1,0 +1,43 @@
+{
+    "Description" : "training vae model v1",
+    
+    "training_task": "modulation",
+    "train_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/train/",
+    "val_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/val/",
+    
+    "modulation_ckpt_path": "/home/ubuntu/GSD/config/stage1_2/v1/epoch=999.ckpt",
+    "gs_model_pth_path": "/home/ubuntu/GSD/config/stage1_1/all/v1/",
+    "save_path": "/home/ubuntu/GSD/config/stage1_2/v1/",
+    
+    "generate": 1,
+    "generate_centroids": 0,
+
+    "GSModelSpecs" : {
+      "hidden_dim" : 512,
+      "latent_dim" : 256,
+      "pn_hidden_dim" : 128,
+      "num_layers" : 9,
+      "dim" : 14,
+      "tanh_act" : 1
+    },
+
+    "num_epochs" : 1000,
+    "log_freq" : 100,
+    "latent_std" : 1.0,
+    "dropout": 0.2,
+    "weight_decay" : 1e-4,
+
+    "max_kld_weight": 5e-2,
+    "kld_warmup_epochs": 0,
+    "kld_steepness": 0.02,
+  
+    "rotation_weight_loss": 1,
+    "scale_weight_loss": 80,
+    "color_weight_loss": 3,
+
+    "λ_rotation": 0.05,
+    "λ_scale": 0.1,
+    "λ_color": 0.3,
+
+    "lr": 1e-5
+}
