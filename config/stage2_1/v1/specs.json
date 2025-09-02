@@ -1,0 +1,31 @@
+{
+  "Description" : "diffgs diffusion training (unconditional), objective: pred_x0",
+  
+  "train_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/train/",
+  "val_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/val/",
+   
+  "latent_data_path" : "/home/ubuntu/GSD/data/latents/03001627/",
+ 
+  "training_task": "diffusion",
+  "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_1/v1/epoch=999.ckpt",
+
+  "num_epochs" : 1000,
+  "log_freq" : 100,
+
+  "diff_lr" : 1e-5,
+
+  "diffusion_specs" : {
+    "timesteps" : 1000,
+    "objective" : "pred_x0",
+    "loss_type" : "l2"
+  },
+    
+  "diffusion_model_specs": {
+    "dim" : 768,
+    "dim_in_out" : 768,
+    "depth" : 4,
+    "ff_dropout" : 0.3,
+    "cond" : false
+  }
+}
+

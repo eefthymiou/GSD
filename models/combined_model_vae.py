@@ -106,6 +106,8 @@ class CombinedModel(pl.LightningModule):
     def validation_step(self, x, idx):
         if self.task == 'modulation':
             return self.shared_step(x, idx, stage="val")
+        elif self.task == 'diffusion':
+            return self.val_diffusion(x)
             
     def test_step(self, x, idx):
         if self.task == 'modulation':
@@ -193,6 +195,17 @@ class CombinedModel(pl.LightningModule):
         self.test_kl_loss = 0.0
         self.test_kl_weighted = 0.0
         self.test_num_batches = 0
+
+    # def on_validation_epoch_end(self):
+    #     if self.task == "diffusion":
+    #         # draw a few unconditional samples from diffusion
+    #         with torch.no_grad():
+    #             samp = self.diffusion_model.generate_unconditional(num_samples=4)  # shape [4, D]
+
+    #         mean = samp.mean().item()
+    #         std  = samp.std().item()
+
+    #         print(f"[Epoch {self.current_epoch}] sample min: {samp.min().item():.3f}, max: {samp.max().item():.3f}, mean: {mean:.3f}, std: {std:.3f}")
         
 
     #-----------different training steps for sdf modulation, diffusion, combined----------
@@ -442,3 +455,23 @@ class CombinedModel(pl.LightningModule):
         # self.log_dict(loss_dict, prog_bar=True, enable_graph=False)
         return diff_loss
 
+    def val_diffusion(self, x):
+
+        self.eval()
+        with torch.no_grad():
+            # context = x['context']  # if you ever pass it in
+            context = False
+            latent = x['latent']  # (B, D)
+    
+            cond = context if self.specs['diffusion_model_specs']['cond'] else None
+    
+            diff_loss, diff_100_loss, diff_1000_loss, _, __ = \
+                self.diffusion_model.diffusion_model_from_latent(latent, cond=cond)
+    
+        # Log as validation metrics; aggregated over the epoch
+        self.log("val-diff_loss", diff_loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
+        self.log("val-diff_100_loss", diff_100_loss, on_step=False, on_epoch=True, sync_dist=True)
+        self.log("val-diff_1000_loss", diff_1000_loss, on_step=False, on_epoch=True, sync_dist=True)
+    
+        # Return a scalar so EarlyStopping/ModelCheckpoint can monitor "val/diff_loss"
+        return diff_loss

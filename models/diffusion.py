@@ -104,7 +104,7 @@ class DiffusionModel(nn.Module):
         )
 
     @torch.no_grad()
-    def ddim_sample(self, dim, batch_size, noise=None, clip_denoised = True, traj=False, cond=None):
+    def ddim_sample(self, dim, batch_size, noise=None, clip_denoised = False, traj=False, cond=None):
         batch, device, total_timesteps, sampling_timesteps, eta, objective = batch_size, self.betas.device, self.num_timesteps, self.sampling_timesteps, self.ddim_sampling_eta, self.objective
         times = torch.linspace(0., total_timesteps, steps = sampling_timesteps + 2)[:-1]
         times = list(reversed(times.int().tolist()))
@@ -143,7 +143,7 @@ class DiffusionModel(nn.Module):
             return x_T
 
     @torch.no_grad()
-    def sample(self, dim, batch_size, noise=None, clip_denoised = True, traj=False, cond=None):
+    def sample(self, dim, batch_size, noise=None, clip_denoised = False, traj=False, cond=None):
 
         batch, device, objective = batch_size, self.betas.device, self.objective
 

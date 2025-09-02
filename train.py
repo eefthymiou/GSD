@@ -34,8 +34,8 @@ import wandb
 def train(): 
     # initialize dataset and loader
     if specs['training_task'] == 'diffusion':
-        train_dataset = MyModulationLoader(specs["train_latent_data_path"])
-        test_dataset = MyModulationLoader(specs["val_latent_data_path"])
+        train_dataset = MyModulationLoader(specs["train_data_path"], specs["latent_data_path"])
+        test_dataset = MyModulationLoader(specs["train_data_path"], specs["latent_data_path"])
     else:
         train_dataset = MyGaussianLoader(specs["train_data_path"])
         test_dataset = MyGaussianLoader(specs["val_data_path"])
