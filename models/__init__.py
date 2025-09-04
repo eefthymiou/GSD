@@ -10,6 +10,7 @@ from models.archs.diffusion_arch import *
 #from diffusion import *
 from models.gaussian_model import GsModel
 
-from models.combined_model import CombinedModel
+# from models.combined_model import CombinedModel
+from models.combined_model_vae import CombinedModel
 
 

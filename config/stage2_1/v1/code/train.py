@@ -35,10 +35,10 @@ def train():
     # initialize dataset and loader
     if specs['training_task'] == 'diffusion':
         train_dataset = MyModulationLoader(specs["train_data_path"], specs["latent_data_path"])
-        test_dataset = MyModulationLoader(specs["train_data_path"], specs["latent_data_path"])
+        val_dataset = MyModulationLoader(specs["val_data_path"], specs["latent_data_path"])
     else:
         train_dataset = MyGaussianLoader(specs["train_data_path"])
-        test_dataset = MyGaussianLoader(specs["val_data_path"])
+        val_dataset = MyGaussianLoader(specs["val_data_path"])
         # tiny_subset = torch.utils.data.Subset(train_dataset, indices=list(range(4)))
         
     train_dataloader = torch.utils.data.DataLoader(
@@ -46,17 +46,17 @@ def train():
             # tiny_subset,
             batch_size=args.batch_size,
             num_workers=args.workers,
-            drop_last=True, 
+            drop_last=False, 
             shuffle=True, 
             pin_memory=True,
             persistent_workers=True
         )
 
-    test_dataloader = torch.utils.data.DataLoader(
-        test_dataset,
+    val_dataloader = torch.utils.data.DataLoader(
+        val_dataset,
         batch_size=args.batch_size, 
         num_workers=args.workers,
-        drop_last=True,  
+        drop_last=False,  
         shuffle=False,  
         pin_memory=True,
         persistent_workers=True
@@ -122,7 +122,7 @@ def train():
         val_check_interval=1.0,  # Validate after every epoch
     )
     
-    trainer.fit(model=model, train_dataloaders=train_dataloader, val_dataloaders=test_dataloader, ckpt_path=resume)
+    trainer.fit(model=model, train_dataloaders=train_dataloader, val_dataloaders=val_dataloader, ckpt_path=resume)
 
 
 

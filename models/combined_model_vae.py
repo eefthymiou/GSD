@@ -47,7 +47,7 @@ def calc_rotation_loss(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
     return loss.mean()
 
 class CombinedModel(pl.LightningModule):
-    def __init__(self, specs, steps_per_epoch=0):
+    def __init__(self, specs, steps_per_epoch=-1):
         super().__init__()
         self.specs = specs
         self.steps_per_epoch = steps_per_epoch
@@ -146,12 +146,24 @@ class CombinedModel(pl.LightningModule):
                 'interval': 'step',
                 'name': 'lr_vae' 
             }]
+
+        # elif self.task == 'diffusion':
+        #     optimizer = torch.optim.Adam(self.parameters(), lr=self.specs['diff_lr'])
+        #     total_steps = self.trainer.max_epochs * self.steps_per_epoch
+        #     scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=self.specs['diff_lr'], total_steps=total_steps)
+            
+        #     return [optimizer], [{
+        #         'scheduler': scheduler,
+        #         'interval': 'step',
+        #         'name': 'diff_lr' 
+        #     }]
             
         elif self.task == 'diffusion':
             optimizer = torch.optim.Adam(self.parameters(), lr=self.specs['diff_lr'])
 
             return {
                 "optimizer": optimizer,
+                "name": 'diff_lr'
             }
 
         else: return False
@@ -443,8 +455,8 @@ class CombinedModel(pl.LightningModule):
         diff_loss, diff_100_loss, diff_1000_loss, _, __ = self.diffusion_model.diffusion_model_from_latent(latent, cond=cond)
 
         self.log("diff_loss", diff_loss)
-        self.log("diff_100_loss", diff_100_loss)
-        self.log("diff_1000_loss", diff_1000_loss)
+        self.log("diff_100_loss", diff_100_loss, on_epoch=True)
+        self.log("diff_1000_loss", diff_1000_loss, on_epoch=True)
 
         # loss_dict =  {
         #                 "total": diff_loss,

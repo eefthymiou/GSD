@@ -37,16 +37,8 @@ class MyModulationLoader(Dataset):
         # From '03001627-<id>.ply' -> name='<id>', latent at '<data_latent_path>/<id>/pooled_emb_0.pt'
         items = []
         for f in ply_files:
-            fname = os.path.splitext(f)[0]  # '03001627-<id>'
-            # Split on the first '-' only, in case ids ever contain '-'
-            if '-' not in fname:
-                if self.strict:
-                    raise ValueError(f"Unexpected filename (no '-'): {f}")
-                else:
-                    continue
-            category, id_part = fname.split('-', 1)
-            name = id_part  # what you want to return, e.g. '9ff6c78f309d...'
-
+            name, ext = os.path.splitext(f)
+            
             latent_dir = os.path.join(self.data_latent_path, name)
             latent_path = os.path.join(latent_dir, self.latent_filename)
 
@@ -70,7 +62,7 @@ class MyModulationLoader(Dataset):
         return len(self.items)
 
     def _load_latent(self, latent_path):
-        obj = torch.load(latent_path)
+        obj = torch.load(latent_path, weights_only=True)
         # Accept common shapes: raw tensor or dict-wrapped
         if isinstance(obj, torch.Tensor):
             return obj

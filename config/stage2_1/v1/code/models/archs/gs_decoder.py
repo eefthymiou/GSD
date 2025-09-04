@@ -6,24 +6,29 @@ import torch.nn.functional as F
 import torch.nn.init as init
 import numpy as np
 from torch.autograd import Function
-from torch.cuda.amp import custom_bwd, custom_fwd
+# from torch.cuda.amp import custom_bwd, custom_fwd
 import math
 
 inverse_sigmoid = lambda x: np.log(x / (1 - x))
 
+try:
+    from torch.amp import custom_fwd, custom_bwd  # torch >= 2.0
+    AMP_KW = dict(device_type='cuda')
+except ImportError:
+    from torch.cuda.amp import custom_fwd, custom_bwd  # legacy path
+    AMP_KW = {}
+
 class _TruncExp(Function):  # pylint: disable=abstract-method
-    # Implementation from torch-ngp:
-    # https://github.com/ashawkey/torch-ngp/blob/93b08a0d4ec1cc6e69d85df7f0acdfb99603b628/activation.py
     @staticmethod
-    @custom_fwd(cast_inputs=torch.float32)
+    @custom_fwd(cast_inputs=torch.float32, **AMP_KW)
     def forward(ctx, x):  # pylint: disable=arguments-differ
         ctx.save_for_backward(x)
         return torch.exp(x)
 
     @staticmethod
-    @custom_bwd
+    @custom_bwd(**AMP_KW)
     def backward(ctx, g):  # pylint: disable=arguments-differ
-        x = ctx.saved_tensors[0]
+        (x,) = ctx.saved_tensors
         return g * torch.exp(torch.clamp(x, max=15))
 
 
