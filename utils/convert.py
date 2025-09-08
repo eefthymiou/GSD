@@ -19,11 +19,8 @@ def denorm_gs(gs):
     sh = sh / 0.28209479177387814
     gs[..., 11:14] = sh
 
-    # Rotatation inverse
-    rots = gs[..., 7:11]
-    
     # Scale inverse
-    gs[..., 4:7] = np.log(gs[..., 4:7])
+    gs[..., 4:7] = np.log(gs[..., 4:7] + 1e-9)
 
     return gs 
     

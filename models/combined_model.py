@@ -176,17 +176,15 @@ class CombinedModel(pl.LightningModule):
 
         # Log
         if stage == "train":
-            self.log("loss", loss)
-            self.log("scale", scale_loss)
-            self.log("rotation", rotation_loss)
-            self.log("color", color_loss)
-            # self.log("vae", vae_loss))
+            self.log("loss", loss, batch_size=4)
+            self.log("scale", scale_loss, batch_size=4)
+            self.log("rotation", rotation_loss, batch_size=4)
+            self.log("color", color_loss, batch_size=4)
         elif stage == "val":
-            self.log("val-loss", loss)
-            self.log("val-scale", scale_loss)
-            self.log("val-rotation", rotation_loss)
-            self.log("val-color", color_loss)
-            # self.log("vae", vae_loss)
+            self.log("val-loss", loss, batch_size=4)
+            self.log("val-scale", scale_loss, batch_size=4)
+            self.log("val-rotation", rotation_loss, batch_size=4)
+            self.log("val-color", color_loss, batch_size=4)
         
     
         return loss

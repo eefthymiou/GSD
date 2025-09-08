@@ -59,32 +59,44 @@ class MyGaussianLoader(torch.utils.data.Dataset):
         print(len(self.path_names))
 
     def norm_gs(self, gs):
-        """Normalize the point cloud data. Returns gs and normalization metadata."""
-        gs_xyz = gs[..., :3]
-        centroid = np.mean(gs_xyz, axis=0)
-        gsc_xyz = gs_xyz - centroid
-        m = np.max(np.sqrt(np.sum(gs_xyz**2, axis=1)))
-        gs_xyz = gs_xyz / m
-        gs[..., :3] = gs_xyz
+        gs = np.asarray(gs).copy()
+        eps = 1e-9
     
-        # Scale: exp + normalize
-        gs[..., 4:7] = np.exp(gs[..., 4:7])
-        gs[..., 4:7] = gs[..., 4:7] / m
+        # --- coords: center per sample, scale by per-sample max radius ---
+        gs_xyz = gs[..., :3]                                    # (..., N, 3)
+        centroid = np.mean(gs_xyz, axis=-2, keepdims=True)      # (..., 1, 3)
+        gs_xyz_centered = gs_xyz - centroid                     # (..., N, 3)
+    
+        radii = np.linalg.norm(gs_xyz_centered, axis=-1)        # (..., N)
+        m = np.max(radii, axis=-1, keepdims=True)               # (..., 1)
+        m = np.maximum(m, eps)
+    
+        gs[..., :3] = gs_xyz_centered / m[..., None]            # (..., N, 3)
+
+        # --- opacity channel fixed ---
+        if gs.shape[-1] > 3:
+            gs[..., 3] = 2.9444
         
-        # Rotation normalization
-        rots = gs[..., 7:11]
-        norms = np.linalg.norm(rots, axis=1, keepdims=True) + 1e-9
-        rots = rots / norms
-        
-        # SH normalization
-        sh = gs[..., 11:14]
-        sh = sh * 0.28209479177387814
-        sh = np.clip(sh, -0.5, 0.5)
-        sh = 2 * sh / math.sqrt(3)
-        gs[..., 11:14] = sh
+        # --- scales (exp then normalize by same per-sample m) ---
+        if gs.shape[-1] >= 7:
+            scales = np.exp(gs[..., 4:7])
+            gs[..., 4:7] = scales / m[..., None]
+    
+        # --- rotations (quaternions) normalized per point ---
+        if gs.shape[-1] >= 11:
+            rots = gs[..., 7:11]
+            rn = np.linalg.norm(rots, axis=-1, keepdims=True)
+            gs[..., 7:11] = rots / np.maximum(rn, eps)
+    
+        # --- SH (same as your pipeline) ---
+        if gs.shape[-1] >= 14:
+            sh = gs[..., 11:14]
+            sh = sh * 0.28209479177387814
+            sh = np.clip(sh, -0.5, 0.5)
+            sh = 2 * sh / math.sqrt(3)
+            gs[..., 11:14] = sh
     
         return gs
-
 
     def __getitem__(self, idx):
         filename = self.path_names[idx]  

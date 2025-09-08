@@ -17,8 +17,8 @@ import warnings
 
 # add paths in model/__init__.py for new models
 # from models import *
-from models.combined_model_vae import CombinedModel
-# from models.combined_model import CombinedModel
+# from models.combined_model_vae import CombinedModel
+from models.combined_model import CombinedModel
 # from models.combined_model_ft import CombinedModel
 # from models.pl_gs_model import CombinedModel
 
