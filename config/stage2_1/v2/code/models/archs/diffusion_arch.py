@@ -132,6 +132,7 @@ class DiffusionNet(nn.Module):
         **kwargs
     ):
         super().__init__()
+        
         self.num_time_embeds = num_time_embeds
         self.dim = dim
         self.cond = cond
@@ -154,6 +155,7 @@ class DiffusionNet(nn.Module):
 
         if cond:
             # output dim of pointnet needs to match model dim; unless add additional linear layer
+            print("condition activated")
             self.pointnet = ConvPointnet(c_dim=self.point_feature_dim) 
 
 
@@ -169,8 +171,8 @@ class DiffusionNet(nn.Module):
             assert type(data) is tuple
             data, cond = data # adding noise to cond_feature so doing this in diffusion.py
 
-            #print("data, cond shape: ", data.shape, cond.shape) # B, dim_in_out; B, N, 3
-            #print("pass cond: ", pass_cond)
+            # print("data, cond shape: ", data.shape, cond.shape) # B, dim_in_out; B, N, 3
+            
             if self.cond_dropout:
                 # classifier-free guidance: 20% unconditional 
                 prob = torch.randint(low=0, high=10, size=(1,))

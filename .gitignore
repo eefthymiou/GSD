@@ -34,6 +34,7 @@ config/**/*.ckpt
 config/**/*.ply
 config/**/*.pth
 config/**/*.pt
+config/**/logs/**
 
 # data
 data/

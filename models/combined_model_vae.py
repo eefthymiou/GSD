@@ -435,11 +435,12 @@ class CombinedModel(pl.LightningModule):
 
         # context = x['context'] # (B, 1024, 3) or False if unconditional 
         context = False
+        # context = x['gs_centroids_1024'] # (B, 1034, 3)
         latent = x['embedding'] # (B, D)
 
         # unconditional training if cond is None 
         cond = context if self.specs['diffusion_model_specs']['cond'] else None 
-
+        
         # diff_100 and 1000 loss refers to the losses when t<100 and 100<t<1000, respectively 
         # typically diff_100 approaches 0 while diff_1000 can still be relatively high
         # visualizing loss curves can help with debugging if training is unstable
@@ -462,7 +463,7 @@ class CombinedModel(pl.LightningModule):
 
         self.eval()
         with torch.no_grad():
-            # context = x['context']  # if you ever pass it in
+            # context = x['gs_centroids_1024'] # (B, 1034, 3)
             context = False
             latent = x['embedding']  # (B, D)
     
