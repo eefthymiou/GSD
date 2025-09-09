@@ -1,13 +1,13 @@
 {
-    "Description" : "training joint Gaussian model v1",
+    "Description" : "training joint Gaussian model v2",
 
     "training_task": "modulation",
     "train_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/train/",
     "val_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/val/",
     
-    "modulation_ckpt_path": "/home/ubuntu/GSD/config/stage1_1/all/v1/epoch=199.ckpt",
-    "gs_model_pth_path": "/home/ubuntu/GSD/config/stage1_1/all/v1/",
-    "save_path": "/home/ubuntu/GSD/config/stage1_1/all/v1/",
+    "modulation_ckpt_path": "/home/ubuntu/GSD/config/stage1_1/all/v2/epoch=199.ckpt",
+    "gs_model_pth_path": "/home/ubuntu/GSD/config/stage1_1/all/v2/",
+    "save_path": "/home/ubuntu/GSD/config/stage1_1/all/v2/",
     
     "generate": 1,
     "generate_centroids": 0,

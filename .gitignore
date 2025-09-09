@@ -33,6 +33,7 @@ wandb_logs/
 config/**/*.ckpt
 config/**/*.ply
 config/**/*.pth
+config/**/*.pt
 
 # data
 data/

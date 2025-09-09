@@ -47,10 +47,11 @@ def calc_rotation_loss(q1: torch.Tensor, q2: torch.Tensor) -> torch.Tensor:
     return loss.mean()
 
 class CombinedModel(pl.LightningModule):
-    def __init__(self, specs, steps_per_epoch=-1):
+    def __init__(self, specs, steps_per_epoch=-1, bs=32):
         super().__init__()
         self.specs = specs
         self.steps_per_epoch = steps_per_epoch
+        self.bs = bs
         
         self.task = specs['training_task']
 
@@ -59,16 +60,13 @@ class CombinedModel(pl.LightningModule):
         self.test_rotation_loss = 0.0
         self.test_color_loss = 0.0
         self.test_recon_loss = 0.0
-        self.test_total_vae_loss = 0.0
-        self.test_kl_loss = 0.0
-        self.test_kl_weighted = 0.0
         self.test_num_batches = 0
         
         if self.task in ('combined', 'modulation'):
             self.gs_model = GsModel(specs=specs)
 
             gs_model_pth = os.path.join(self.specs.get("gs_model_pth_path"), "gs_model.pth")
-            self.gs_model.load_state_dict(torch.load(gs_model_pth, map_location='cpu'))
+            self.gs_model.load_state_dict(torch.load(gs_model_pth, weights_only=True))
             print(f"Loaded gs_model weights from {gs_model_pth}")
 
             # Freeze all parameters first
@@ -147,24 +145,24 @@ class CombinedModel(pl.LightningModule):
                 'name': 'lr_vae' 
             }]
 
-        # elif self.task == 'diffusion':
-        #     optimizer = torch.optim.Adam(self.parameters(), lr=self.specs['diff_lr'])
-        #     total_steps = self.trainer.max_epochs * self.steps_per_epoch
-        #     scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=self.specs['diff_lr'], total_steps=total_steps)
-            
-        #     return [optimizer], [{
-        #         'scheduler': scheduler,
-        #         'interval': 'step',
-        #         'name': 'diff_lr' 
-        #     }]
-            
         elif self.task == 'diffusion':
             optimizer = torch.optim.Adam(self.parameters(), lr=self.specs['diff_lr'])
+            total_steps = self.trainer.max_epochs * self.steps_per_epoch
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=self.specs['diff_lr'], total_steps=total_steps)
+            
+            return [optimizer], [{
+                'scheduler': scheduler,
+                'interval': 'step',
+                'name': 'diff_lr' 
+            }]
+            
+        # elif self.task == 'diffusion':
+        #     optimizer = torch.optim.Adam(self.parameters(), lr=self.specs['diff_lr'])
 
-            return {
-                "optimizer": optimizer,
-                "name": 'diff_lr'
-            }
+        #     return {
+        #         "optimizer": optimizer,
+        #         "name": 'diff_lr'
+        #     }
 
         else: return False
             
@@ -184,28 +182,19 @@ class CombinedModel(pl.LightningModule):
         avg_scale_loss = self.test_scale_loss / self.test_num_batches
         avg_rotation_loss = self.test_rotation_loss / self.test_num_batches
         avg_color_loss = self.test_color_loss / self.test_num_batches
-        avg_total_vae_loss = self.test_total_vae_loss / self.test_num_batches
         avg_recon_loss = self.test_recon_loss / self.test_num_batches
-        avg_kl_loss = self.test_kl_loss / self.test_num_batches
-        avg_kl_weighted = self.test_kl_weighted / self.test_num_batches
         
         # log these averages
         self.log('avg_scale_loss', avg_scale_loss)
         self.log('avg_rotation_loss', avg_rotation_loss)
         self.log('avg_color_loss', avg_color_loss)
         self.log('avg_recon_loss', avg_recon_loss)
-        self.log('avg_total_vae_loss', avg_total_vae_loss)
-        self.log('avg_kl_loss', avg_kl_loss)
-        self.log('avg_kl_weighted', avg_kl_weighted)
-        
+       
         # Reset accumulators for next test run
         self.test_scale_loss = 0.0
         self.test_rotation_loss = 0.0
         self.test_color_loss = 0.0
         self.test_recon_loss = 0.0
-        self.test_total_vae_loss = 0.0
-        self.test_kl_loss = 0.0
-        self.test_kl_weighted = 0.0
         self.test_num_batches = 0
 
     # def on_validation_epoch_end(self):
@@ -226,8 +215,8 @@ class CombinedModel(pl.LightningModule):
         gaussian_xyz = gs[:,:,:3]
 
         # get plane features
-        plane_features = self.gs_model.pointnet.get_plane_features(gs) # plane features ((256, 64, 64), 256, 64, 64), 256, 64, 64))
-        original_features = torch.cat(plane_features, dim=1) # original features shape -> batch, 768, 64, 64
+        plane_features = self.gs_model.pointnet.get_plane_features(gs) # plane features ((256, 64, 64), (256, 64, 64), (256, 64, 64))
+        original_features = torch.cat(plane_features, dim=1) # original features shape ->  (768, 64, 64)
         
         out = self.vae_model(original_features)
         # out[0] : decoded latent vector -> reconstructed_plane_feature 
@@ -271,17 +260,18 @@ class CombinedModel(pl.LightningModule):
             print("GT color stats: min {:.3f}, max {:.3f}, mean {:.3f}".format(
             gt_color.min().item(), gt_color.max().item(), gt_color.mean().item()))
             print(f"[batch_idx {batch_idx}] Pred color min: {pred_color.min():.3f}, max: {pred_color.max():.3f}, mean: {pred_color.mean():.3f}")
-            print(f"COLOR LOSS: {color_loss}")
+            print(f"COLOR LOSS: {color_loss:.6f} normalized COLOR LOSS {color_loss*self.specs['λ_color']:.6f}")
 
             print("GT rotation stats: min {:.3f}, max {:.3f}, mean {:.3f}, std {:.3f}".format(
             gt_rot.min().item(), gt_rot.max().item(), gt_rot.mean().item(), gt_rot.std().item()))
             print(f"[batch_idx {batch_idx}] Pred rotation min: {pred_rot.min():.3f}, max: {pred_rot.max():.3f}, mean: {pred_rot.mean():.3f}, std: {pred_rot.std():.3f}")
-            print(f"ROTATION LOSS: {rotation_loss:.6f}")
+            print(f"ROTATION LOSS: {rotation_loss:.6f} normalized ROTATION LOSS {(rotation_loss * self.specs['λ_rotation']):.6f}")
+
 
             print("GT scale stats: min {:.3f}, max {:.3f}, mean {:.3f}".format(
             gt_scale.min().item(), gt_scale.max().item(), gt_scale.mean().item()))
             print(f"[batch_idx {batch_idx}] Pred scale min: {pred_scale.min():.3f}, max: {pred_scale.max():.3f}, mean: {pred_scale.mean():.3f}")
-            print(f"SCALE LOSS: {scale_loss}")
+            print(f"SCALE LOSS: {scale_loss:.6f} normalized SCALE LOSS {(scale_loss * self.specs['λ_scale']):.6f}")
 
             print("\n")
 
@@ -292,41 +282,41 @@ class CombinedModel(pl.LightningModule):
             original_features.min().item(), original_features.max().item(), original_features.mean().item(), original_features.std().item()))
             print(f"[batch_idx {batch_idx}] Recon features min: {reconstructed_plane_feature.min():.3f}, max: {reconstructed_plane_feature.max():.3f}, mean: {reconstructed_plane_feature.mean():.3f}, std: {reconstructed_plane_feature.std():.3f}")
     
-            print(f"TOTAL VAE LOSS: {total_vae_loss}")
+            print(f"VAE LOSS: {total_vae_loss}")
             print(f"RECON VAE LOSS: {recon_loss}")
             print(f"KL WEIGHTED VAE LOSS: {kl_weighted}")
-            
+            print(f"TOTAL VAE LOSS: {loss}")
             
             print("\n")
 
         # Log
         if stage == "train":
-            self.log("loss", loss)
-            self.log("scale", scale_loss)
-            self.log("rotation", rotation_loss)
-            self.log("color", color_loss)
-            self.log("vae", total_vae_loss)
-            self.log("recon_loss", recon_loss)
-            self.log("kl_weighted", kl_weighted)
-            self.log('kld_weight', kld_weight)
-            # self.log("mu_mean", mu.mean())
-            # self.log("logvar_mean", logvar.mean())
-            self.log("latent_norm_mean", latent.norm(dim=1).mean()) # 27.7
-            self.log("latent_norm_std", latent.norm(dim=1).std()) # 0.7
-
+            self.log("loss", loss, batch_size=4)
+            self.log("scale", scale_loss, batch_size=4)
+            self.log("rotation", rotation_loss, batch_size=4)
+            self.log("color", color_loss, batch_size=4)
+            self.log("vae", total_vae_loss, batch_size=4)
+            self.log("recon_loss", recon_loss, batch_size=4)
+            self.log("kl_weighted", kl_weighted, batch_size=4)
+            self.log('kld_weight', kld_weight, batch_size=4)
+            # self.log("mu_mean", mu.mean(), batch_size=4)
+            # self.log("logvar_mean", logvar.mean(), batch_size=4)
+            self.log("latent_norm_mean", latent.norm(dim=1).mean(), batch_size=4) # 27.7
+            self.log("latent_norm_std", latent.norm(dim=1).std(), batch_size=4)  # 0.7
+        
         elif stage == "val":
-            self.log("val-loss", loss)
-            self.log("val-scale", scale_loss)
-            self.log("val-rotation", rotation_loss)
-            self.log("val-color", color_loss)
-            self.log("val-vae", total_vae_loss)
-            self.log("val-recon_loss", recon_loss)
-            self.log("val-kl_weighted", kl_weighted)
-            # self.log("val-mu_mean", mu.mean())
-            # self.log("val-mu_std", mu.std())
-            # self.log("val-logvar_mean", logvar.mean())
-            self.log("val-latent_norm_mean", latent.norm(dim=1).mean())
-            self.log("val-latent_norm_std", latent.norm(dim=1).std())
+            self.log("val-loss", loss, batch_size=4)
+            self.log("val-scale", scale_loss, batch_size=4)
+            self.log("val-rotation", rotation_loss, batch_size=4)
+            self.log("val-color", color_loss, batch_size=4)
+            self.log("val-vae", total_vae_loss, batch_size=4)
+            self.log("val-recon_loss", recon_loss, batch_size=4)
+            self.log("val-kl_weighted", kl_weighted, batch_size=4)
+            # self.log("val-mu_mean", mu.mean(), batch_size=4)
+            # self.log("val-mu_std", mu.std(), batch_size=4)
+            # self.log("val-logvar_mean", logvar.mean(), batch_size=4)
+            self.log("val-latent_norm_mean", latent.norm(dim=1).mean(), batch_size=4)
+            self.log("val-latent_norm_std", latent.norm(dim=1).std(), batch_size=4)
         
         return loss     
    
@@ -339,16 +329,20 @@ class CombinedModel(pl.LightningModule):
         # === Forward ===
         plane_features = self.gs_model.pointnet.get_plane_features(gs)
         original_features = torch.cat(plane_features, dim=1)
+            
+        mu, logvar = self.vae_model.encode(original_features)
+        reconstructed_plane_feature = self.vae_model.decode(mu)
         
-        out = self.vae_model(original_features)
+        # out = self.vae_model(original_features)
         # out[0] : decoded latent vector -> reconstructed_plane_feature 
         # out[1] : data
         # out[2] : mu
         # out[3] : logvar
         # out[4] : latent vector
-        reconstructed_plane_feature, latent = out[0], out[-1]
+        # reconstructed_plane_feature, latent = out[0], out[-1]
+        # total_vae_loss, recon_loss, kl_loss, kl_weighted = self.vae_model.loss_function(*out, M_N=s0 )
         
-        total_vae_loss, recon_loss, kl_loss, kl_weighted = self.vae_model.loss_function(*out, M_N=self.specs["max_kld_weight"] )
+        recon_loss = F.mse_loss(reconstructed_plane_feature, original_features)
         
         # Predict SH (only 3 components used)
         pred_color, pred_scale, pred_rot = self.gs_model.forward_with_plane_features(reconstructed_plane_feature, gaussian_xyz)
@@ -378,9 +372,6 @@ class CombinedModel(pl.LightningModule):
         self.test_rotation_loss += rotation_loss.item()
         self.test_color_loss += color_loss.item()
         self.test_recon_loss += recon_loss.item()
-        self.test_total_vae_loss += total_vae_loss.item()
-        self.test_kl_loss += kl_loss.item()
-        self.test_kl_weighted += kl_weighted.item()
         
         self.test_num_batches += 1
   
@@ -454,9 +445,9 @@ class CombinedModel(pl.LightningModule):
         # visualizing loss curves can help with debugging if training is unstable
         diff_loss, diff_100_loss, diff_1000_loss, _, __ = self.diffusion_model.diffusion_model_from_latent(latent, cond=cond)
 
-        self.log("diff_loss", diff_loss)
-        self.log("diff_100_loss", diff_100_loss, on_epoch=True)
-        self.log("diff_1000_loss", diff_1000_loss, on_epoch=True)
+        self.log("diff_loss", diff_loss, batch_size=self.bs)
+        self.log("diff_100_loss", diff_100_loss, on_epoch=True, batch_size=self.bs)
+        self.log("diff_1000_loss", diff_1000_loss, on_epoch=True, batch_size=self.bs)
 
         # loss_dict =  {
         #                 "total": diff_loss,
@@ -481,9 +472,9 @@ class CombinedModel(pl.LightningModule):
                 self.diffusion_model.diffusion_model_from_latent(latent, cond=cond)
     
         # Log as validation metrics; aggregated over the epoch
-        self.log("val-diff_loss", diff_loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
-        self.log("val-diff_100_loss", diff_100_loss, on_step=False, on_epoch=True, sync_dist=True)
-        self.log("val-diff_1000_loss", diff_1000_loss, on_step=False, on_epoch=True, sync_dist=True)
+        self.log("val-diff_loss", diff_loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True, batch_size=self.bs)
+        self.log("val-diff_100_loss", diff_100_loss, on_step=False, on_epoch=True, sync_dist=True, batch_size=self.bs)
+        self.log("val-diff_1000_loss", diff_1000_loss, on_step=False, on_epoch=True, sync_dist=True, batch_size=self.bs)
     
         # Return a scalar so EarlyStopping/ModelCheckpoint can monitor "val/diff_loss"
         return diff_loss
