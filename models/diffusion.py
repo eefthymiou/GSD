@@ -17,7 +17,7 @@ import numpy as np
 import os
 from statistics import mean
 from tqdm.auto import tqdm
-import open3d as o3d
+# import open3d as o3d
 
 
 # constants

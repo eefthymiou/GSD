@@ -1,0 +1,28 @@
+{
+  "Description" : "diffgs diffusion training (unconditional), objective: pred_x0",
+  
+  "embeddings_data_path" : "/home/ubuntu/GSD/config/stage1_2/v2/embeddings/",
+ 
+  "training_task": "diffusion",
+  "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_1/v2/epoch=199.ckpt",
+
+  "num_epochs" : 200,
+  "log_freq" : 50,
+
+  "diff_lr" : 1e-5,
+
+  "diffusion_specs" : {
+    "timesteps" : 1000,
+    "objective" : "pred_x0",
+    "loss_type" : "l2"
+  },
+    
+  "diffusion_model_specs": {
+    "dim" : 768,
+    "dim_in_out" : 768,
+    "depth" : 4,
+    "ff_dropout" : 0.3,
+    "cond" : false
+  }
+}
+

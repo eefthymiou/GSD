@@ -435,7 +435,7 @@ class CombinedModel(pl.LightningModule):
 
         # context = x['context'] # (B, 1024, 3) or False if unconditional 
         context = False
-        latent = x['latent'] # (B, D)
+        latent = x['embedding'] # (B, D)
 
         # unconditional training if cond is None 
         cond = context if self.specs['diffusion_model_specs']['cond'] else None 
@@ -464,7 +464,7 @@ class CombinedModel(pl.LightningModule):
         with torch.no_grad():
             # context = x['context']  # if you ever pass it in
             context = False
-            latent = x['latent']  # (B, D)
+            latent = x['embedding']  # (B, D)
     
             cond = context if self.specs['diffusion_model_specs']['cond'] else None
     
