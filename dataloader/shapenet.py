@@ -274,83 +274,100 @@ class ShapeNet15kPointClouds(Uniform15KPC):
             all_points_std
         )
 
-
 class ShapeNet15kPointCloudsViTEmbs(ShapeNet15kPointClouds):
-
     def __init__(self, 
                  root_dir,
                  embed_dir,
-                 embed_type='patch_emb', # patch_emb or global_emb
+                 embed_type='global_emb',
                  categories=['airplane'], 
                  tr_sample_size=10000, 
                  te_sample_size=None,
                  split='train', 
-                 transforms = [],
+                 transforms=None,
                  normalize_per_shape=False,
                  normalize_std_per_axis=False,
                  random_subsample=False,
                  all_points_mean=None, 
-                 all_points_std=None):
-        
-        assert embed_type in ['patch_emb', 'global_emb'], "Invalid embedding type. Choose from ['patches', 'global_vec']"
+                 all_points_std=None,
+                 embed_split=None):
+        assert embed_type in ['patch_emb', 'global_emb'], \
+            "Invalid embedding type. Choose from ['patch_emb', 'global_emb']"
         self.embed_type = embed_type
+        self.embed_dir = embed_dir
+        self.embed_split = embed_split if embed_split is not None else split
+        if transforms is None:
+            transforms = []
 
         super().__init__(
-            root_dir, 
-            categories, 
-            tr_sample_size, 
-            te_sample_size, 
-            split, 
-            transforms, 
-            normalize_per_shape,
-            normalize_std_per_axis, 
-            random_subsample, 
-            all_points_mean, 
-            all_points_std
+            root_dir=root_dir, 
+            categories=categories, 
+            tr_sample_size=tr_sample_size, 
+            te_sample_size=te_sample_size, 
+            split=split, 
+            transforms=transforms, 
+            normalize_per_shape=normalize_per_shape,
+            normalize_std_per_axis=normalize_std_per_axis, 
+            random_subsample=random_subsample, 
+            all_points_mean=all_points_mean, 
+            all_points_std=all_points_std
         )
 
-
-        # load the embeddings
         vit_embeddings = []
         for cat_id, uid in zip(self.all_categories, self.all_uids):
-            # folder that contains the embeddings
-            # TODO: I should also add split folders to the path
-            path = os.path.join(embed_dir, cat_id, uid)
-            vit_embeddings.append(self.get_embeddings(path))
+            # Correct leaf: use uid as-is if it already includes the synset prefix
+            # e.g. uid="03001627-8e212b..." -> leaf = "03001627-8e212b..."
+            # else fall back to "<synset>-<uid>"
+            leaf = uid if uid.startswith(f"{cat_id}-") else f"{cat_id}-{uid}"
+
+            # emb_root/<synset_id>/<split>/<leaf>/
+            emb_path = os.path.join(self.embed_dir, cat_id, self.embed_split, leaf)
+            vit_embeddings.append(self._load_embeddings_from_dir(emb_path))
+
         self.vit_embeddings = torch.stack(vit_embeddings)
-    
-    def get_embeddings(self, path):
-        
-        # load all files in the embedding folder
-        all_files = [file for file in os.listdir(path) if os.path.isfile(os.path.join(path, file))]
 
-        # filter based on the embed_type
-        if self.embed_type == "patch_emb":
-            filtered_files = [file for file in all_files if "patch_embs" in file]
-        elif self.embed_type == "global_emb":
-            filtered_files = [file for file in all_files if "pooled_emb" in file]
-        
-        # load the embeddings
-        embs = []
-        for file in filtered_files:
-            embs.append(torch.load(os.path.join(path, file)))
-        embs = torch.stack(embs)
+    def _load_embeddings_from_dir(self, dirpath: str) -> torch.Tensor:
+        if not os.path.isdir(dirpath):
+            raise FileNotFoundError(f"Embedding directory not found: {dirpath}")
 
-        return embs
+        files = sorted(
+            f for f in os.listdir(dirpath)
+            if os.path.isfile(os.path.join(dirpath, f))
+        )
+        if self.embed_type == "global_emb":
+            wanted = [f for f in files if "pooled_emb" in f]
+        else:
+            wanted = [f for f in files if "patch_embs" in f]
 
+        if not wanted:
+            kind = "pooled_emb" if self.embed_type == "global_emb" else "patch_embs"
+            raise FileNotFoundError(f"No '{kind}' files in {dirpath}")
+
+        tensors = []
+        for f in wanted:
+            t = torch.load(os.path.join(dirpath, f), map_location="cpu", weights_only=True)
+            if isinstance(t, dict) and "emb" in t:
+                t = t["emb"]
+            if not torch.is_tensor(t):
+                raise TypeError(f"Loaded object from {f} is not a tensor.")
+            tensors.append(t)
+
+        return torch.stack(tensors) if len(tensors) > 1 else tensors[0]
 
     def __getitem__(self, idx):
         sample = super().__getitem__(idx)
-        
-        # load the ViT Embedding
-        vit_emb = self.vit_embeddings[idx]
-        num_embedding = vit_emb.shape[0]
-        idx = torch.randint(0, num_embedding, (1,)).item()
-        sample['vit_emb'] = vit_emb[idx]
-        
+    
+        vit_emb = self.vit_embeddings[idx]  # could be shape [D] or [K, ...]
+        if vit_emb.ndim == 1:
+            # single embedding vector, nothing to sample from
+            chosen = vit_emb
+        else:
+            # multiple embeddings stacked along dim 0 → pick one at random
+            k = vit_emb.shape[0]
+            i = torch.randint(k, (1,)).item()
+            chosen = vit_emb[i]
+    
+        sample['vit_emb'] = chosen
         return sample
-
-
 
 # TODO: 
 # [✓] Create the ShapeNet15kPointClouds dataset

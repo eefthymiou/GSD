@@ -199,3 +199,46 @@ def encode_and_save_embeddings(
         f"{split_name}_count":            int(count),
     }
     return summary
+
+@torch.no_grad()
+def decode_ldm_embeddings(z_std, vae, stats_path, eps=1e-6, jitter_tau=0.0, device=None):
+    """
+    z_std: [B, D] standardized embeddings from the LDM (mean~0, std~1)
+    vae:   your trained VAE model (only .decode is used)
+    stats_path: path to latent_mu_stats.pt with keys ['mu_global_mean','mu_global_std']
+    jitter_tau: optional tiny Gaussian noise before decoding (usually 0.0)
+    """
+    try:
+        stats = torch.load(stats_path, weights_only=True)
+    except TypeError:
+        stats = torch.load(stats_path)
+
+    mu_mean = stats["mu_global_mean"]  # [D]
+    mu_std  = stats["mu_global_std"]   # [D]
+
+    if device is None:
+        device = next(vae.parameters()).device
+
+    z_std = z_std.to(device).float()
+    mu_mean = mu_mean.to(device).view(1, -1)
+    mu_std  = mu_std.to(device).view(1, -1)
+
+    # 1) Unstandardize back to the raw μ-space the decoder expects
+    z_raw = z_std * (mu_std + eps) + mu_mean  # [B, D]
+
+    # Optional tiny jitter to mimic training-time stochasticity (usually keep 0.0)
+    if jitter_tau > 0:
+        z_raw = z_raw + jitter_tau * torch.randn_like(z_raw)
+
+    # 2) Decode to plane features
+    vae.eval()
+    planes = vae.decode(z_raw)  # e.g., [B, 768, 64, 64]
+
+    # Quick stats
+    print(f"z_std  stats: mean {z_std.mean():+.4f}, std {z_std.std():+.4f}")
+    print(f"z_raw  stats: mean {z_raw.mean():+.4f}, std {z_raw.std():+.4f}")
+    print(f"planes stats: mean {planes.mean():+.4f}, std {planes.std():+.4f}, "
+          f"min {planes.min():+.3f}, max {planes.max():+.3f}")
+
+    return planes, z_raw
+

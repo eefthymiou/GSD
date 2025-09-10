@@ -23,7 +23,7 @@ import os
 
 def train(args, specs):
     # creates a copy of current code / files in the config folder
-    save_code_to_conf(args.exp_dir) 
+    # save_code_to_conf(args.exp_dir) 
     
     # Extract arguments
     dataset_args = specs['dataset_args']

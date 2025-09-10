@@ -1,0 +1,33 @@
+{
+    "Description" : "point-voxel diffusion training 10_000 points, v2: embeddings",
+
+    "dataset_args": {
+        "path": "/home/ubuntu/GSD/data/gaussian_splats/",
+        "emb_path": "/home/ubuntu/GSD/config/stage1_2/v2/embeddings/",
+        "tr_sample_size": 10000,
+        "embed_type": "global_emb"
+    },
+
+    "training_task": "point-voxel-diffusion",
+    "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_2/v2/epoch=499.ckpt",
+    "save_path": "/home/ubuntu/GSD/config/stage2_2/v2/",
+    
+    "model_args": {
+        "voxel_size": 0.1,
+        "nfs": [32, 64, 128, 256],
+        "attn_chans": 8,
+        "attn_start": 2,
+        "cross_attn_chans": 8,
+        "cross_attn_start": 2,
+        "cross_attn_cond_dim": 768
+    },
+    
+    "train_args": {
+        "num_epochs": 500,
+        "log_freq" : 250,
+        "lr": 0.0001,
+        "gradient_clip_val": 10.0,
+        "categories": ["chair"],
+        "random_subsample": true
+    }
+}
