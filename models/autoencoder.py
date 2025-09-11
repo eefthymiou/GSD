@@ -1,234 +1,229 @@
+import math
+from typing import List, Tuple
 import torch
-from torch import nn
-from torch.nn import functional as F
-
-from einops import rearrange, reduce
-
-from typing import List, Callable, Union, Any, TypeVar, Tuple
-Tensor = TypeVar('torch.tensor')
-
+from torch import Tensor, nn
+import torch.nn.functional as F
 
 class BetaVAE(nn.Module):
+    """
+    VAE for plane features [B, C=in_channels, 64, 64].
+    Encoder: Conv downsamples 64->2; heads output μ and log σ² (log-variance).
+    Decoder: MLP -> ConvTranspose up to [B, C, 64, 64].
 
-    num_iter = 0 # Global static variable to keep track of iterations
+    Loss: recon (SmoothL1 or Charbonnier) + β * KL(q||N(0, kl_std^2 I)) with free-bits.
+    """
 
-    def __init__(self,
-                 in_channels: int,
-                 latent_dim: int,
-                 hidden_dims: List = None,
-                 kl_std=1.0,
-                 dropout=0.2,
-                 beta: int = 4,
-                 gamma:float = 10., 
-                 max_capacity: int = 25,
-                 Capacity_max_iter: int = 1e5, # 10000 in default configs
-                 loss_type:str = 'B',
-                 **kwargs) -> None:
-        super(BetaVAE, self).__init__()
+    num_iter = 0  # global static counter (if you want capacity annealing elsewhere)
 
+    def __init__(
+        self,
+        in_channels: int,
+        latent_dim: int,
+        hidden_dims: List[int] = None,
+        *,
+        kl_std: float = 1.0,
+        dropout: float = 0.2,
+        # legacy / unused in this cleaned version, kept for BC:
+        beta: float = 4.0,
+        gamma: float = 10.0,
+        max_capacity: float = 25.0,
+        Capacity_max_iter: float = 1e5,
+        loss_type: str = "B",
+        use_charbonnier: bool = False,
+        free_nats: float = 0.1,
+    ) -> None:
+        super().__init__()
+
+        self.in_channels = in_channels
         self.latent_dim = latent_dim
+        self.kl_std = kl_std
+        self.use_charbonnier = use_charbonnier
+        self.free_nats = free_nats
+
+        # keep legacy attributes (unused in core loss) for compatibility
         self.beta = beta
         self.gamma = gamma
         self.loss_type = loss_type
-        self.C_max = torch.Tensor([max_capacity])
+        self.C_max = torch.tensor([max_capacity], dtype=torch.float32)
         self.C_stop_iter = Capacity_max_iter
-        self.in_channels = in_channels
 
-        self.kl_std = kl_std
-
-        #print("kl standard deviation: ", self.kl_std)
-
-        dropout_p = dropout 
-        
-        modules = []
         if hidden_dims is None:
-            #hidden_dims = [32, 64, 128, 256, 512]
             hidden_dims = [512, 512, 512, 512, 512]
+        enc_hidden_dims = list(hidden_dims)           # encoder channels
+        dec_hidden_dims = list(reversed(hidden_dims)) # decoder channels
+        dropout_p = float(dropout)
 
-        self.hidden_dims = hidden_dims
-
-        # Build Encoder
-        for h_dim in hidden_dims:
-            modules.append(
+        # ---- Encoder ----
+        enc_blocks: List[nn.Module] = []
+        in_ch = in_channels
+        for h in enc_hidden_dims:
+            enc_blocks.append(
                 nn.Sequential(
-                    nn.Conv2d(in_channels, out_channels=h_dim, kernel_size=3, stride=2, padding=1),
-                    nn.BatchNorm2d(h_dim),
-                    nn.LeakyReLU(),
-                    nn.Dropout2d(p=dropout_p)) 
+                    nn.Conv2d(in_ch, h, kernel_size=3, stride=2, padding=1),
+                    nn.BatchNorm2d(h),
+                    nn.LeakyReLU(inplace=True),
+                    nn.Dropout2d(p=dropout_p),
+                )
             )
-            in_channels = h_dim
+            in_ch = h
+        self.encoder = nn.Sequential(*enc_blocks)
 
-        self.encoder = nn.Sequential(*modules)
-        self.fc_mu = nn.Linear(hidden_dims[-1]*4, latent_dim)  # for plane features resolution 64x64, spatial resolution is 2x2 after the last encoder layer
-        self.fc_var = nn.Linear(hidden_dims[-1]*4, latent_dim) 
+        # After 5 downsamples: 64 -> 2 -> flatten to h*2*2 = 4h
+        flat_dim = enc_hidden_dims[-1] * 4
+        self.fc_mu = nn.Linear(flat_dim, latent_dim)
+        self.fc_var = nn.Linear(flat_dim, latent_dim)
 
+        # ---- Decoder ----
+        self.decoder_input = nn.Linear(latent_dim, dec_hidden_dims[0] * 4)
 
-        # Build Decoder
-        modules = []
-
-        self.decoder_input = nn.Linear(latent_dim, hidden_dims[-1] * 4) 
-
-        hidden_dims.reverse()
-
-        for i in range(len(hidden_dims) - 1):
-            modules.append(
+        dec_blocks: List[nn.Module] = []
+        for i in range(len(dec_hidden_dims) - 1):
+            dec_blocks.append(
                 nn.Sequential(
-                    nn.ConvTranspose2d(hidden_dims[i],
-                                    hidden_dims[i + 1],
-                                    kernel_size=3,
-                                    stride = 2,
-                                    padding=1,
-                                    output_padding=1),
-                    nn.BatchNorm2d(hidden_dims[i + 1]),
-                    nn.LeakyReLU(),
-                    nn.Dropout2d(p=dropout_p))
+                    nn.ConvTranspose2d(
+                        dec_hidden_dims[i],
+                        dec_hidden_dims[i + 1],
+                        kernel_size=3,
+                        stride=2,
+                        padding=1,
+                        output_padding=1,
+                    ),
+                    nn.BatchNorm2d(dec_hidden_dims[i + 1]),
+                    nn.LeakyReLU(inplace=True),
+                    nn.Dropout2d(p=dropout_p),
+                )
             )
-
-
-
-        self.decoder = nn.Sequential(*modules)
+        self.decoder = nn.Sequential(*dec_blocks)
 
         self.final_layer = nn.Sequential(
-                            nn.ConvTranspose2d(hidden_dims[-1],
-                                               hidden_dims[-1],
-                                               kernel_size=3,
-                                               stride=2,
-                                               padding=1,
-                                               output_padding=1),
-                            nn.BatchNorm2d(hidden_dims[-1]),
-                            nn.LeakyReLU(),
-                            nn.Conv2d(hidden_dims[-1], out_channels= self.in_channels, # changed from 3 to in_channels
-                                      kernel_size= 3, padding= 1),
-                            # nn.Tanh()
+            nn.ConvTranspose2d(
+                dec_hidden_dims[-1],
+                dec_hidden_dims[-1],
+                kernel_size=3,
+                stride=2,
+                padding=1,
+                output_padding=1,
+            ),
+            nn.BatchNorm2d(dec_hidden_dims[-1]),
+            nn.LeakyReLU(inplace=True),
+            nn.Conv2d(dec_hidden_dims[-1], out_channels=in_channels, kernel_size=3, padding=1),
+            # nn.Tanh()  # optional if your targets are scaled to [-1,1]
         )
 
+    # --------- Core VAE ops ---------
 
-        #print(self)
-
-    def encode(self, enc_input: Tensor) -> List[Tensor]:
+    def encode(self, x: Tensor) -> Tuple[Tensor, Tensor]:
         """
-        Encodes the input by passing through the encoder network
-        and returns the latent codes.
-        :enc_input: (Tensor) Input tensor to encoder [B x D x resolution x resolution]
-        :return: (Tensor) List of latent codes
+        x: [B, C, 64, 64] -> returns (mu, log_var) both [B, D]
         """
-        result = enc_input
-        result = self.encoder(enc_input)  # [B, D, 2, 2]
-        result = torch.flatten(result, start_dim=1) # ([32, D*4])
+        h = self.encoder(x)                 # [B, H, 2, 2]
+        h = torch.flatten(h, start_dim=1)   # [B, H*4]
+        mu = self.fc_mu(h)
+        log_var = self.fc_var(h)
+        return mu, log_var
 
-        # Split the result into mu and var components
-        # of the latent Gaussian distribution
-        mu = self.fc_mu(result)
-        log_var = self.fc_var(result)
-
-        return [mu, log_var]
+    def reparameterize(self, mu: Tensor, log_var: Tensor) -> Tensor:
+        """
+        z = mu + sigma * eps, eps ~ N(0, I)
+        """
+        log_var = torch.clamp(log_var, min=-10.0, max=10.0)
+        std = torch.exp(0.5 * log_var)
+        eps = torch.randn_like(std)
+        return mu + std * eps
 
     def decode(self, z: Tensor) -> Tensor:
-        '''
-        z: latent vector: B, D (D = latent_dim*3)
-        '''
-        
-        result = self.decoder_input(z) # ([32, D*4])
-        result = result.view(-1, int(result.shape[-1]/4), 2, 2)  # for plane features resolution 64x64, spatial resolution is 2x2 after the last encoder layer
-        result = self.decoder(result)
-        result = self.final_layer(result) # ([32, D, resolution, resolution])
-        return result
-
-    def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
         """
-        Will a single z be enough to compute the expectation
-        for the loss??
-        :param mu: (Tensor) Mean of the latent Gaussian
-        :param logvar: (Tensor) Standard deviation of the latent Gaussian
-        :return:
+        z: [B, D] -> recon: [B, C, 64, 64]
         """
-        std = torch.exp(0.5 * logvar)
-        if torch.isnan(std).any() or torch.isinf(std).any():
-            print("NaNs or Infs in std from logvar!")
-        eps = torch.randn_like(std)
-      
-        z = eps * std + mu
-        # z = torch.tanh(z)  # ← squash latent to [-1, 1]
-        return z
+        h = self.decoder_input(z)                 # [B, H*4]
+        h = h.view(-1, int(h.shape[-1] // 4), 2, 2)
+        h = self.decoder(h)
+        x_hat = self.final_layer(h)
+        return x_hat
 
-    def forward(self, data: Tensor, **kwargs) -> Tensor: # data shape [B, 768, 64, 64]
-        mu, log_var = self.encode(data)      # -> [B, 768]
-        z = self.reparameterize(mu, log_var) # -> [B, 768]
-        return  [self.decode(z), data, mu, log_var, z] # -> [B, 768, 64, 64]
-
-    # only using VAE loss
-    def loss_function(self,
-                  *args,
-                  **kwargs) -> dict:
-        self.num_iter += 1
-        recons = args[0]
-        data = args[1]
-        mu = args[2]
-        log_var = args[3]
-        kld_weight = kwargs['M_N']  # Scaling for KL term (minibatch weight)
-    
-        # Sanity check for NaNs/Infs
-        for name, tensor in zip(["recons", "data", "mu", "log_var"], [recons, data, mu, log_var]):
-            if torch.isnan(tensor).any() or torch.isinf(tensor).any():
-                print(f"[VAE Loss Debug] {name} has NaNs/Infs")
-    
-        # Reconstruction loss (e.g. L2 / MSE)
-        recon_loss = F.mse_loss(recons, data, reduction='mean')
-    
-        try:
-            if self.kl_std == 'zero_mean':
-                latent = self.reparameterize(mu, log_var)
-                l2_size_loss = torch.sum(torch.norm(latent, dim=-1))
-                kl_loss = l2_size_loss / latent.shape[0]
-    
-            else:
-                std = torch.exp(0.5 * log_var)
-                gt_dist = torch.distributions.Normal(torch.zeros_like(mu), torch.ones_like(std) * self.kl_std)
-                sampled_dist = torch.distributions.Normal(mu, std)
-                kl = torch.distributions.kl.kl_divergence(sampled_dist, gt_dist)
-                kl_loss = reduce(kl, 'b ... -> b (...)', 'mean').mean()
-    
-        except Exception as e:
-            print(f"Error computing KL loss: {e}")
-            kl_loss = torch.tensor(float("nan"))
-
-        kl_weighted = kld_weight * kl_loss
-        total_loss = recon_loss + kl_weighted
-        
-        return total_loss, recon_loss, kl_loss, kl_weighted
-
-    def sample(self,
-               num_samples:int,
-                **kwargs) -> Tensor:
+    def forward(self, x: Tensor) -> Tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
         """
-        Samples from the latent space and return the corresponding
-        image space map.
-        :param num_samples: (Int) Number of samples
-        :param current_device: (Int) Device to run the model
-        :return: (Tensor)
+        Returns (recons, data, mu, log_var, z)
         """
-        z = torch.randn(num_samples, self.latent_dim)
-
-        z = z.cuda()
-
-        samples = self.decode(z)
-        return samples
-
-    def generate(self, x: Tensor, **kwargs) -> Tensor:
-        """
-        Given an input image x, returns the reconstructed image
-        :param x: (Tensor) [B x C x H x W]
-        :return: (Tensor) [B x C x H x W]
-        """
-
-        return self.forward(x)[0]
-
-    def get_latent(self, x):
-        '''
-        given input x, return the latent code
-        x:  [B x C x H x W]
-        return: [B x latent_dim]
-        '''
         mu, log_var = self.encode(x)
         z = self.reparameterize(mu, log_var)
-        return z 
+        recons = self.decode(z)
+        return recons, x, mu, log_var, z
+
+    # --------- Loss helpers ---------
+
+    @staticmethod
+    def _recon_loss(x_hat: Tensor, x: Tensor, use_charbonnier: bool = False) -> Tensor:
+        if use_charbonnier:
+            eps = 1e-3
+            return torch.mean(torch.sqrt((x_hat - x) ** 2 + eps ** 2))
+        # SmoothL1 (Huber)
+        return F.smooth_l1_loss(x_hat, x, beta=1.0, reduction="mean")
+
+    @staticmethod
+    def _kl_normal_isotropic(
+        mu: Tensor,
+        log_var: Tensor,
+        kl_std: float = 1.0,
+        free_nats: float = 0.1,
+    ) -> Tensor:
+        """
+        KL( N(mu, diag(exp(log_var))) || N(0, kl_std^2 I) ), mean over batch & dims.
+        Applies free-bits (floor per-dim) to avoid collapse.
+        """
+        log_var = torch.clamp(log_var, min=-10.0, max=10.0)
+        var = torch.exp(log_var)                # σ^2
+        s02 = float(kl_std) ** 2                # prior variance
+
+        # per-dim KL: 0.5 * (var/s02 + mu^2/s02 - 1 - log(var/s02))
+        kl_per_dim = 0.5 * (var / s02 + (mu ** 2) / s02 - 1.0 - (log_var - math.log(s02)))
+
+        if free_nats is not None and free_nats > 0:
+            kl_per_dim = torch.clamp(kl_per_dim, min=free_nats)
+
+        return kl_per_dim.mean()
+
+    def loss_function(self, *args, **kwargs):
+        """
+        Expects args = (recons, data, mu, log_var, ...)
+        And kwargs contains M_N (annealed β / KL weight).
+        Returns: total, recon, kl, kl_weighted
+        """
+        recons, data, mu, log_var = args[0], args[1], args[2], args[3]
+        kld_weight = float(kwargs.get("M_N", 1.0))
+
+        # recon
+        recon_loss = self._recon_loss(recons, data, use_charbonnier=self.use_charbonnier)
+
+        # KL
+        kl_loss = self._kl_normal_isotropic(
+            mu, log_var, kl_std=self.kl_std, free_nats=self.free_nats
+        )
+
+        kl_weighted = kld_weight * kl_loss
+        total = recon_loss + kl_weighted
+        return total, recon_loss, kl_loss, kl_weighted
+
+    # --------- Utilities ---------
+
+    def sample(self, num_samples: int) -> Tensor:
+        """
+        Sample z ~ N(0, I) and decode.
+        """
+        device = next(self.parameters()).device
+        z = torch.randn(num_samples, self.latent_dim, device=device)
+        return self.decode(z)
+
+    def generate(self, x: Tensor) -> Tensor:
+        """Return reconstruction for given input batch."""
+        return self.forward(x)[0]
+
+    def get_mu(self, x: Tensor) -> Tensor:
+        """Deterministic embedding μ for batch x."""
+        mu, _ = self.encode(x)
+        return mu
+
+    def get_z(self, x: Tensor) -> Tensor:
+        """Stochastic latent sample z for batch x."""
+        mu, log_var = self.encode(x)
+        return self.reparameterize(mu, log_var)
