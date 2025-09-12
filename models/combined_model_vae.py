@@ -102,12 +102,21 @@ class CombinedModel(pl.LightningModule):
     # -------------------------
     # KLD weight schedule
     # -------------------------
-    def get_kld_weight(self, current_epoch: int) -> float:
-        """Logistic KL annealing."""
-        max_kld = self.specs.get('max_kld_weight', 5e-2)
-        midpoint = self.specs.get('kld_warmup_epochs', 80)
+    # def get_kld_weight(self, current_epoch: int) -> float:
+    #     """Logistic KL annealing."""
+    #     max_kld = self.specs.get('max_kld_weight', 5e-2)
+    #     midpoint = self.specs.get('kld_warmup_epochs', 80)
+    #     steepness = self.specs.get('kld_steepness', 0.05)
+    #     return float(max_kld / (1.0 + np.exp(-steepness * (current_epoch - midpoint))))
+
+    def get_kld_weight(self, current_epoch):
+        if current_epoch < self.specs.get("ae_warmstart_epochs", 20):
+            return 0.0
+        max_kld = self.specs.get('max_kld_weight', 5e-3)  
+        midpoint = self.specs.get('kld_warmup_epochs', 50)
         steepness = self.specs.get('kld_steepness', 0.05)
-        return float(max_kld / (1.0 + np.exp(-steepness * (current_epoch - midpoint))))
+        # logistic
+        return float(max_kld / (1 + np.exp(-steepness * (current_epoch - midpoint))))
 
     # -------------------------
     # Optimizers / schedulers
@@ -117,25 +126,45 @@ class CombinedModel(pl.LightningModule):
         total_steps = self.trainer.max_epochs * max(1, self.steps_per_epoch)
 
         if self.task == 'modulation':
-            weight_decay = self.specs.get("weight_decay", 0.05)
-            lr = float(self.specs.get('lr', 3e-5))
-            optimizer = torch.optim.AdamW(self.parameters(), lr=lr, weight_decay=weight_decay)
-
+            # --- build parameter groups: no WD on norms/biases ---
+            decay, no_decay = [], []
+            for n, p in self.named_parameters():
+                if not p.requires_grad:
+                    continue
+                is_norm = (p.ndim == 1) or n.endswith(".bias") or ("norm" in n.lower()) or ("bn" in n.lower())
+                (no_decay if is_norm else decay).append(p)
+        
+            weight_decay = float(self.specs.get("weight_decay", 1e-4))  # smaller WD is typical for VAEs
+            lr = float(self.specs.get('lr', 3e-4))                      # a bit higher for AE warm-start
+        
+            optimizer = torch.optim.AdamW(
+                [
+                    {"params": decay,    "weight_decay": weight_decay},
+                    {"params": no_decay, "weight_decay": 0.0},
+                ],
+                lr=lr, betas=(0.9, 0.999), eps=1e-8
+            )
+        
+            # compute total_steps safely
+            steps_per_epoch = max(getattr(self, "steps_per_epoch", 0), 1)
+            total_steps = int(self.trainer.max_epochs) * steps_per_epoch
+        
             scheduler = torch.optim.lr_scheduler.OneCycleLR(
                 optimizer,
                 max_lr=lr,
                 total_steps=total_steps,
-                pct_start=0.05,
+                pct_start=0.1,                 # gentler ramp (helps AE stability)
                 anneal_strategy="cos",
                 div_factor=5.0,
                 final_div_factor=10.0,
             )
+        
             return [optimizer], [{
-                'scheduler': scheduler,
-                'interval': 'step',
-                'name': 'lr_vae'
+                "scheduler": scheduler,
+                "interval": "step",
+                "name": "lr_vae"
             }]
-
+            
         elif self.task == 'diffusion':
             diff_lr = float(self.specs.get('diff_lr', 1e-4))
             optimizer = torch.optim.Adam(self.parameters(), lr=diff_lr)
