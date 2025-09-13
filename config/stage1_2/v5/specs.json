@@ -1,0 +1,45 @@
+{
+    "Description" : "training vae model v5: recon_loss -> L1 + L2, (250 epochs)",
+    
+    "training_task": "modulation",
+    "train_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/train/",
+    "val_data_path" : "/home/ubuntu/GSD/data/gaussian_splats/03001627/val/",
+    "gs_model_pth_path": "/home/ubuntu/GSD/config/stage1_1/all/v2/",
+    
+    "modulation_ckpt_path": "/home/ubuntu/GSD/config/stage1_2/v5/epoch=249.ckpt",
+    "save_path": "/home/ubuntu/GSD/config/stage1_2/v5/",
+    
+    "generate": 1,
+    "generate_centroids": 0,
+
+    "GSModelSpecs" : {
+      "hidden_dim" : 512,
+      "latent_dim" : 256,
+      "pn_hidden_dim" : 128,
+      "num_layers" : 9,
+      "dim" : 14,
+      "tanh_act" : 1
+    },
+
+    "num_epochs" : 250,
+    "log_freq" : 50,
+    "latent_std" : 1.0,
+    "dropout": 0.1,
+    "weight_decay" : 1e-4,
+    "recon_type": "l1+mse",  
+    "l1_l2_alpha": 0.8, 
+
+    "max_kld_weight": 3e-3,
+    "kld_warmup_epochs": 90,
+    "kld_steepness": 0.035,
+  
+    "rotation_weight_loss": 1,
+    "scale_weight_loss": 80,
+    "color_weight_loss": 3,
+
+    "λ_rotation": 0.02,
+    "λ_scale": 0.1,
+    "λ_color": 0.25,
+
+    "lr": 1e-5
+}

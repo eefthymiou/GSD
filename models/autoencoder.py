@@ -31,6 +31,8 @@ class BetaVAE(nn.Module):
         loss_type: str = "B",
         use_charbonnier: bool = False,
         free_nats: float = 0.1,
+        recon_type: str = "l1+mse",        # {"l1","mse","l1+mse"}
+        l1_l2_alpha: float = 0.8          # for "l1+mse": total = α*L1 + (1-α)*MSE
     ) -> None:
         super().__init__()
 
@@ -39,6 +41,8 @@ class BetaVAE(nn.Module):
         self.kl_std = kl_std
         self.use_charbonnier = use_charbonnier
         self.free_nats = free_nats
+        self.recon_type = recon_type.lower()
+        self.l1_l2_alpha = float(l1_l2_alpha)
 
         # keep legacy attributes (unused in core loss) for compatibility
         self.beta = beta
@@ -151,15 +155,48 @@ class BetaVAE(nn.Module):
         return recons, x, mu, log_var, z
 
     # --------- Loss helpers ---------
-
     @staticmethod
-    def _recon_loss(x_hat: Tensor, x: Tensor, use_charbonnier: bool = False) -> Tensor:
-        if use_charbonnier:
-            eps = 1e-3
-            return torch.mean(torch.sqrt((x_hat - x) ** 2 + eps ** 2))
-        # SmoothL1 (Huber)
-        return F.smooth_l1_loss(x_hat, x, beta=1.0, reduction="mean")
-
+    def _l1(x_hat: Tensor, x: Tensor) -> Tensor:
+        return F.l1_loss(x_hat, x, reduction="mean")
+    
+    @staticmethod
+    def _mse(x_hat: Tensor, x: Tensor) -> Tensor:
+        return F.mse_loss(x_hat, x, reduction="mean")
+    
+    @staticmethod
+    def _smooth_l1(x_hat: Tensor, x: Tensor, beta: float = 1.0) -> Tensor:
+        """
+        SmoothL1 (Huber) loss.
+        Quadratic when |e| < beta, linear otherwise.
+        """
+        return F.smooth_l1_loss(x_hat, x, beta=beta, reduction="mean")
+    
+    def _recon_loss(self, x_hat: Tensor, x: Tensor) -> Tensor:
+        """
+        Supports:
+          - 'l1'        : |e|
+          - 'mse'       : e^2
+          - 'l1+mse'    : α*L1 + (1-α)*MSE
+          - 'smoothl1'  : Smooth L1 (Huber)
+        """
+        rt = self.recon_type
+    
+        if rt == "l1":
+            return self._l1(x_hat, x)
+    
+        elif rt == "mse":
+            return self._mse(x_hat, x)
+    
+        elif rt == "l1+mse":
+            a = min(max(self.l1_l2_alpha, 0.0), 1.0)
+            return a * self._l1(x_hat, x) + (1.0 - a) * self._mse(x_hat, x)
+    
+        elif rt == "smoothl1":
+            return self._smooth_l1(x_hat, x, beta=1.0)
+    
+        else:
+            raise ValueError(f"Unknown recon_type: {rt}")
+                
     @staticmethod
     def _kl_normal_isotropic(
         mu: Tensor,
@@ -193,7 +230,7 @@ class BetaVAE(nn.Module):
         kld_weight = float(kwargs.get("M_N", 1.0))
 
         # recon
-        recon_loss = self._recon_loss(recons, data, use_charbonnier=self.use_charbonnier)
+        recon_loss = self._recon_loss(recons, data)
 
         # KL
         kl_loss = self._kl_normal_isotropic(

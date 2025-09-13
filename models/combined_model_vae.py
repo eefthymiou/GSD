@@ -70,13 +70,19 @@ class CombinedModel(pl.LightningModule):
         # Build submodules
         # -------------------------
         if self.task == 'modulation':
-            # Frozen GS model (feature extractor & heads)
+            # --- Frozen GS model (feature extractor & heads) ---
             self.gs_model = GsModel(specs=specs)
             gs_model_pth = os.path.join(self.specs.get("gs_model_pth_path"), "gs_model.pth")
             self.gs_model.load_state_dict(torch.load(gs_model_pth, weights_only=True))
+            
+            # freeze params
             for p in self.gs_model.parameters():
                 p.requires_grad = False
-            print(f"[CombinedModel] Loaded & froze gs_model from {gs_model_pth}")
+            
+            # lock BN/Dropout
+            self.gs_model.eval()
+            
+            print(f"[CombinedModel] Loaded, froze, and set gs_model to eval: {gs_model_pth}")
 
             # VAE
             feature_dim = specs["GSModelSpecs"]["latent_dim"]
@@ -102,15 +108,8 @@ class CombinedModel(pl.LightningModule):
     # -------------------------
     # KLD weight schedule
     # -------------------------
-    # def get_kld_weight(self, current_epoch: int) -> float:
-    #     """Logistic KL annealing."""
-    #     max_kld = self.specs.get('max_kld_weight', 5e-2)
-    #     midpoint = self.specs.get('kld_warmup_epochs', 80)
-    #     steepness = self.specs.get('kld_steepness', 0.05)
-    #     return float(max_kld / (1.0 + np.exp(-steepness * (current_epoch - midpoint))))
-
     def get_kld_weight(self, current_epoch):
-        if current_epoch < self.specs.get("ae_warmstart_epochs", 20):
+        if current_epoch < self.specs.get("ae_warmstart_epochs", 0):
             return 0.0
         max_kld = self.specs.get('max_kld_weight', 5e-3)  
         midpoint = self.specs.get('kld_warmup_epochs', 50)
@@ -153,10 +152,10 @@ class CombinedModel(pl.LightningModule):
                 optimizer,
                 max_lr=lr,
                 total_steps=total_steps,
-                pct_start=0.1,                 # gentler ramp (helps AE stability)
+                pct_start=0.36, 
                 anneal_strategy="cos",
-                div_factor=5.0,
-                final_div_factor=10.0,
+                div_factor=10.0,
+                final_div_factor=25.0,
             )
         
             return [optimizer], [{
@@ -243,8 +242,9 @@ class CombinedModel(pl.LightningModule):
         gaussian_xyz = gs[:, :, :3]
 
         # Plane features: three (256,64,64) -> concat (768,64,64)
-        plane_features = self.gs_model.pointnet.get_plane_features(gs)
-        original_features = torch.cat(plane_features, dim=1)
+        with torch.no_grad():
+            plane_features = self.gs_model.pointnet.get_plane_features(gs)  # tuple of 3x (B,256,64,64)
+        original_features = torch.cat(plane_features, dim=1)               # (B,768,64,64)
 
         # VAE forward
         recons, data, mu, logvar, z = self.vae_model(original_features)
@@ -255,7 +255,7 @@ class CombinedModel(pl.LightningModule):
 
         # Heads: color, scale, rotation from reconstructed planes
         pred_color, pred_scale, pred_rot = self.gs_model.forward_with_plane_features(recons, gaussian_xyz)
-
+            
         # Scale L1
         pred_scale = pred_scale.squeeze()[:, :, 0:3]
         gt_scale = gs.squeeze()[:, :, 4:7]
@@ -293,6 +293,8 @@ class CombinedModel(pl.LightningModule):
         # Pretty print once per epoch (first batch)
         if stage == "train" and (batch_idx % max(1, self.steps_per_epoch) == 0):
             print("\n[Train stats]")
+            print(f"LR: {self.lr_schedulers().get_last_lr()[0]:.6f}")
+            
             print(f"GT color: min {gt_color.min():.3f} max {gt_color.max():.3f} mean {gt_color.mean():.3f} std {gt_color.std():.3f}")
             print(f"Pred color: min {pred_color.min():.3f} max {pred_color.max():.3f} mean {pred_color.mean():.3f} std {pred_color.std():.3f}")
             print(f"COLOR LOSS: {color_loss:.6f}  λ·color: {(self.specs['λ_color'] * color_loss):.6f}")
@@ -306,6 +308,7 @@ class CombinedModel(pl.LightningModule):
             print(f"SCALE LOSS: {scale_loss:.6f}  λ·scale: {(self.specs['λ_scale'] * scale_loss):.6f}")
 
             print(f"LATENT: min {z.min():.3f} max {z.max():.3f} mean {z.mean():.3f} std {z.std():.3f}")
+            print(f"MU: min {mu.min():.3f} max {mu.max():.3f} mean {mu.mean():.3f} std {mu.std():.3f}")
             print(f"FEATURES: min {original_features.min():.3f} max {original_features.max():.3f} "
                   f"mean {original_features.mean():.3f} std {original_features.std():.3f}")
             print(f"RECON: min {recons.min():.3f} max {recons.max():.3f} mean {recons.mean():.3f} std {recons.std():.3f}")
