@@ -20,6 +20,7 @@ from tqdm.auto import tqdm
 from einops import rearrange, reduce
 
 # your code
+# from models.combined_model import CombinedModel
 from models.combined_model_vae import CombinedModel
 from diff_utils.helpers import *  # uses save_code_to_conf
 # from dataloader.modulation_loader import MyModulationLoader

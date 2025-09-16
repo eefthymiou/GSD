@@ -1,13 +1,13 @@
 {
-  "Description" : "diffgs diffusion training (unconditional)",
+  "Description" : "diffgs diffusion training (unconditional), v3: 300 epochs",
   
   "embeddings_data_path" : "/home/ubuntu/GSD/config/stage1_2/v5/embeddings/",
  
   "training_task": "diffusion",
-  "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_1/v3/epoch=199.ckpt",
+  "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_1/v3/epoch=299.ckpt",
 
-  "num_epochs" : 2000,
-  "log_freq" : 250,
+  "num_epochs" : 300,
+  "log_freq" : 100,
 
   "diff_lr" : 1e-5,
 
