@@ -193,6 +193,13 @@ class CombinedModel(pl.LightningModule):
                 torch.save(self.vae_model.state_dict(), save_path)
                 print(f"[CombinedModel] Saved VAE checkpoint to {save_path}")
 
+    def on_validation_epoch_end(self):
+         if self.task == 'diffusion':
+            with torch.no_grad():
+                z = self.diffusion_model.generate_unconditional(num_samples=16)
+            self.log("sample_mean", z.mean(), prog_bar=False)
+            self.log("sample_std",  z.std(),  prog_bar=False)
+
     def on_test_epoch_end(self):
         # Averages
         denom = max(1, self.test_num_batches)

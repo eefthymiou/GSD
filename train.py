@@ -24,27 +24,12 @@ from models.combined_model_vae import CombinedModel
 from diff_utils.helpers import *  # uses save_code_to_conf
 # from dataloader.modulation_loader import MyModulationLoader
 from dataloader.gaussian_loader import MyGaussianLoader
-from dataloader.embedding_loader import EmbeddingLoader, EmbeddingWithGaussiansLoader  
+from dataloader.embedding_loader import EmbeddingLoader  
 
 
 def train():
     # initialize dataset and loader     
-    if (specs.get("training_task") == "diffusion" and specs.get("diffusion_model_specs", {}).get("cond", False)):
-        emb_root = specs['embeddings_data_path']
-        train_dataset = EmbeddingWithGaussiansLoader(
-            emb_root=specs["embeddings_data_path"],
-            split="train",
-            cs_root="data/centroids1024/03001627",
-            strict=True
-        )
-        
-        val_dataset = EmbeddingWithGaussiansLoader(
-            emb_root=specs["embeddings_data_path"],
-            split="val",
-            cs_root="data/centroids1024/03001627",
-            strict=True
-        )    
-    elif specs.get('training_task') == 'diffusion':
+    if specs.get('training_task') == 'diffusion':
         emb_root = specs['embeddings_data_path']
         train_dataset = EmbeddingLoader(emb_root, split="train")
         val_dataset = EmbeddingLoader(emb_root, split="val")
