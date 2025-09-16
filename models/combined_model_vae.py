@@ -164,17 +164,40 @@ class CombinedModel(pl.LightningModule):
                 "name": "lr_vae"
             }]
             
-        elif self.task == 'diffusion':
-            diff_lr = float(self.specs.get('diff_lr', 1e-4))
-            optimizer = torch.optim.Adam(self.parameters(), lr=diff_lr)
-
+        elif self.task == 'diffusion': 
+            # common lr from specs (set specs["diff_lr"] = 2e-6 for this run)
+            base_lr = float(self.specs.get("diff_lr", 2e-6))
+        
+            # --- FINETUNE BRANCH: AdamW + Cosine to a small floor ---
+            if self.specs.get("finetune", None):
+                wd = float(self.specs.get("weight_decay", 1e-4))
+                optimizer = torch.optim.AdamW(self.parameters(), lr=base_lr, weight_decay=wd)
+        
+                T_epochs = int(self.specs.get("num_epochs", 50))  # cosine over epochs
+                eta_min = max(base_lr * 0.1, 2e-7)                # ~2e-7 floor
+        
+                scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                    optimizer, T_max=T_epochs, eta_min=eta_min
+                )
+                return {
+                    "optimizer": optimizer,
+                    "lr_scheduler": {
+                        "scheduler": scheduler,
+                        "interval": "epoch",
+                        "name": "diff_lr",
+                    },
+                }
+        
+            # --- DEFAULT TRAIN BRANCH: Adam + OneCycleLR ---
+            optimizer = torch.optim.Adam(self.parameters(), lr=base_lr)
+            total_steps = self.steps_per_epoch * int(self.specs.get("num_epochs", 50))
             scheduler = torch.optim.lr_scheduler.OneCycleLR(
-                optimizer, max_lr=diff_lr, total_steps=total_steps
+                optimizer, max_lr=base_lr, total_steps=total_steps
             )
             return [optimizer], [{
-                'scheduler': scheduler,
-                'interval': 'step',
-                'name': 'diff_lr'
+                "scheduler": scheduler,
+                "interval": "step",
+                "name": "diff_lr",
             }]
 
     # -------------------------

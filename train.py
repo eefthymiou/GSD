@@ -29,7 +29,7 @@ from dataloader.embedding_loader import EmbeddingLoader
 
 
 def train():
-    # initialize dataset and loader     
+    # initialize dataset and loader
     if specs.get('training_task') == 'diffusion':
         emb_root = specs['embeddings_data_path']
         train_dataset = EmbeddingLoader(emb_root, split="train")
@@ -52,7 +52,7 @@ def train():
         val_dataset,
         batch_size=args.batch_size,
         num_workers=args.workers,
-        drop_last=True,
+        drop_last=False,        # keep full val set
         shuffle=False,
         pin_memory=True,
         persistent_workers=(args.workers > 0),
@@ -61,16 +61,30 @@ def train():
     # creates a copy of current code / files in the config folder
     save_code_to_conf(args.exp_dir)
 
-    # pytorch lightning callbacks
-    callback = ModelCheckpoint(
+    # --- callbacks ---
+    # periodic snapshots every log_freq epochs (same dir)
+    periodic_ckpt = ModelCheckpoint(
         dirpath=args.exp_dir,
-        filename='{epoch}',
-        save_top_k=-1,
-        save_last=False,
-        every_n_epochs=specs.get("log_freq", 1),
+        filename="{epoch:03d}",
+        save_top_k=-1,                          # keep all periodic epochs
+        save_last=False,                        # don't write last.ckpt
+        every_n_epochs=specs.get("log_freq", 100),
+        save_weights_only=True,                 # faster, smaller files
+    )
+    
+    # best-by-validation metric; saves ONLY when it improves
+    best_ckpt = ModelCheckpoint(
+        dirpath=args.exp_dir,
+        filename="best-{epoch:03d}",
+        monitor="val-diff_1000_loss",                     # or your chosen key
+        mode="min",
+        save_top_k=1,                           # keep only the single best
+        save_last=False,                        # no last.ckpt
+        save_weights_only=True,                 # faster, smaller files
+        save_on_train_epoch_end=False,          # save at val end only
     )
     lr_monitor = LearningRateMonitor(logging_interval='step')
-    callbacks = [callback, lr_monitor]
+    callbacks = [periodic_ckpt, best_ckpt, lr_monitor]
 
     # access to trainer
     steps_per_epoch = len(train_dataloader)
@@ -78,26 +92,17 @@ def train():
 
     model = CombinedModel(specs, steps_per_epoch)
 
-    # resume / finetune
-    if args.resume == 'finetune':
+    # finetune driven by specs
+    finetune_ckpt = specs.get("finetune", None)
+    if finetune_ckpt:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            model = model.load_from_checkpoint(
-                specs["modulation_ckpt_path"], specs=specs, strict=False
+            model = CombinedModel.load_from_checkpoint(
+                finetune_ckpt,
+                specs=specs,
+                steps_per_epoch=steps_per_epoch,
+                strict=False,
             )
-            # load the diffusion model weights without touching other parts
-            ckpt = torch.load(specs["diffusion_ckpt_path"], map_location="cpu")
-            new_state_dict = {}
-            for k, v in ckpt['state_dict'].items():
-                new_key = k.replace("diffusion_model.", "")
-                new_state_dict[new_key] = v
-            model.diffusion_model.load_state_dict(new_state_dict)
-        resume = None
-    elif args.resume is not None:
-        ckpt = f"{args.resume}.ckpt" if args.resume == 'last' else f"epoch={args.resume}.ckpt"
-        resume = os.path.join(args.exp_dir, ckpt)
-    else:
-        resume = None
 
     # logging
     if int(args.wan) == 1:
@@ -109,12 +114,11 @@ def train():
             config=specs,
         )
     else:
-        # lightweight local logger if WANDB disabled
         logger = pl_loggers.CSVLogger(save_dir=os.path.join(args.exp_dir, "logs"))
 
     print("start training")
     trainer = pl.Trainer(
-        accelerator="auto",         # uses GPU if available, else CPU
+        accelerator="auto",
         devices="auto",
         precision=32,
         max_epochs=specs["num_epochs"],
@@ -122,14 +126,13 @@ def train():
         callbacks=callbacks,
         log_every_n_steps=50,
         logger=logger,
-        val_check_interval=1.0,     # Validate after every epoch
+        val_check_interval=1.0,   # Validate after every epoch
     )
 
     trainer.fit(
         model=model,
         train_dataloaders=train_dataloader,
-        val_dataloaders=val_dataloader,
-        ckpt_path=resume,
+        val_dataloaders=val_dataloader
     )
 
 

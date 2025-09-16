@@ -1,0 +1,31 @@
+{
+  "Description" : "diffgs diffusion training (unconditional), v5: finetune v3, SNR weighting",
+  
+  "embeddings_data_path" : "/home/ubuntu/GSD/config/stage1_2/v5/embeddings/",
+ 
+  "training_task": "diffusion",
+  "finetune": "/home/ubuntu/GSD/config/stage2_1/v3/epoch=299.ckpt",
+  "model_ckpt_path": "/home/ubuntu/GSD/config/stage2_1/v5/best-epoch=012.ckpt",
+
+  "num_epochs" : 50,
+  "log_freq" : 50,
+
+  "diff_lr" : 2e-6,
+
+  "diffusion_specs" : {
+    "timesteps" : 1000,
+    "objective" : "pred_x0",
+    "loss_type" : "l2",
+    "p2_loss_weight_gamma": 0.5,
+    "p2_loss_weight_k": 1
+  },
+    
+  "diffusion_model_specs": {
+    "dim" : 768,
+    "dim_in_out" : 768,
+    "depth" : 4,
+    "ff_dropout" : 0.3,
+    "cond" : false
+  }
+}
+
