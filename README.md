@@ -4,7 +4,8 @@
 
 GSD is a research framework for generating 3D objects as Gaussian splats from random noise. The thesis explores unconditional chair generation using the ShapeSplats dataset. A shared latent embedding guides both the placement of splat centroids and the prediction of their attributes.
 
-![scene](scene.png)
+![scene](assets/scene.png)
+![scene-video](assets/scene-video.gif)
 
 ## Overview
 
@@ -173,10 +174,6 @@ Open an exported PLY in [SuperSplat](https://playcanvas.com/products/supersplat)
 1. Open the [Google Drive folder](https://drive.google.com/drive/folders/1eV9JmOxrn0JBwqFZ8EeRvO6b-UyPJ7j5?usp=sharing) and download a `.ply` file.
 2. Open the [SuperSplat Editor](https://superspl.at/editor).
 3. Drag the downloaded file into the editor to view and explore the Gaussian splats.
-
-## Demo video
-
-[![Watch the GSD demo on YouTube](https://img.youtube.com/vi/SPxIia8AtEo/hqdefault.jpg)](https://www.youtube.com/watch?v=SPxIia8AtEo)
 
 ## Thesis affiliation
 
